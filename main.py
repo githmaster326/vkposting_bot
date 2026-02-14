@@ -510,7 +510,7 @@ def handle_buttons(message):
 
 
 
-Создаем Flask приложение
+# Создаем Flask приложение
 app = Flask(__name__)
 
 @app.route('/')
@@ -556,5 +556,6 @@ if __name__ == '__main__':
                 time.sleep(5)
                 continue
 # ========== КОНЕЦ БЛОКА ДЛЯ RENDER ==========    
+
 
 
