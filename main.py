@@ -522,12 +522,10 @@ def webhook():
     """Принимаем обновления от Telegram"""
     update = request.get_json()
     if update:
-        # Обрабатываем обновление в отдельном потоке
-        threading.Thread(target=bot.process_new_updates, args=([update],)).start()
-    return 'OK', 200
-
-@app.route('/health')
-def health():
+        # Преобразуем dict в объект Update
+        from telebot.types import Update
+        update_obj = Update.de_json(update)
+        threading.Thread(target=bot.process_new_updates, args=([update_obj],)).start()
     return 'OK', 200
 
 def setup_webhook():
@@ -556,6 +554,7 @@ if __name__ == '__main__':
                 time.sleep(5)
                 continue
 # ========== КОНЕЦ БЛОКА ДЛЯ RENDER ==========    
+
 
 
 
