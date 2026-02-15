@@ -12,10 +12,14 @@ import time
 from flask import Flask, request
 import threading
 import os
+from dotenv import load_dotenv
 
 
 '''
 Заметки
+серверный бот
+данные через env
+
 последний токен получен через https://vkhost.github.io/
 страница для получения access token - его надо вставить в двух местах кода
 https://oauth.vk.com/authorize?client_id=АЙДИ ПРИЛОЖЕНИЯ&display=page&redirect_uri=https://oauth.vk.com/blank.html&scope=wall,photos,offline&response_type=token&v=5.131
@@ -24,12 +28,38 @@ https://oauth.vk.com/authorize?client_id=АЙДИ ПРИЛОЖЕНИЯ&display=p
 https://dev.vk.com/ru/admin/apps-list
 '''
 
+# ============================================================
+# 🔧 ПЕРЕМЕННЫЕ ОКРУЖЕНИЯ ДЛЯ RENDER
+# ============================================================
+import os
 
+# TELEGRAM TOKEN
+token_tg = os.getenv('TELEGRAM_TOKEN')
+if not token_tg:
+    raise Exception("❌ TELEGRAM_TOKEN не найден! Добавь в Environment Variables на Render")
 
-token_tg = '7394487730:AAH-gmwoUqy6DnMgW8wDrr71X81YbE6caPs' # kris
-chat_id = '-1001934728665' ## чат id от группы ВМ
-token = 'vk1.a.O7ZIZdPxvXYgUOeSjoll0uZZ3i6G4oBaPBCOBeYqiYL2A5su6r-6e7RvXk_ORpacqQPLHp1XTByWo4jjfM2RaUsVP7_hvXonhbXBIwWRtPrVR6ncsBoMT0GrQ46ILCnLgu1yxVeNMhthFAZIygPDQzBYJenhdttYSWAYyE_ZsaOL_BoZcpiNjS_KJUkMs276VyLmfABnYHX-0JVxLkAM2A'
-id = -84524382
+# VK TOKEN
+token = os.getenv('VK_TOKEN')
+if not token:
+    raise Exception("❌ VK_TOKEN не найден! Добавь в Environment Variables на Render")
+
+# ID группы (с минусом для группы)
+group_id_str = os.getenv('VK_GROUP_ID')
+if not group_id_str:
+    raise Exception("❌ VK_GROUP_ID не найден! Добавь в Environment Variables на Render")
+id = int(group_id_str)
+
+# Личный ID для режима "личная стена"
+personal_id_str = os.getenv('VK_USER_ID')
+if not personal_id_str:
+    raise Exception("❌ VK_USER_ID не найден! Добавь в Environment Variables на Render")
+VK_USER_ID = int(personal_id_str)
+
+# ID канала для логов
+chat_id = os.getenv('CHAT_ID')
+if not chat_id:
+    raise Exception("❌ CHAT_ID не найден! Добавь в Environment Variables на Render")
+#========================================================================
 params = {
  'v': '5.154',# версия vk api надо проверять актульность
  'access_token': token,
@@ -243,26 +273,30 @@ def delete_posts(params, post, message):
         
 def upload_image(file,message):
     '''загрузка картинок на сервер ВК'''
-    albumId = 299604232 # id альбома, получать на сайте вк при создании альбома
-    api_vk = vk.API(access_token=token,v =5.154)
-    upload_url = api_vk.photos.getWallUploadServer(group_id=336407119,v=5.154)['upload_url'] # получить url адрес сервера vk  для альбома группы для выгрузки фото
+    # Получаем ID группы из переменных (без минуса)
+    group_id_for_upload = abs(id)
+    
+    api_vk = vk.API(access_token=token, v=5.154)
+    upload_url = api_vk.photos.getWallUploadServer(group_id=group_id_for_upload, v=5.154)['upload_url']
+    
     files = {'file': ('test.jpg', file)}
-    response =  requests.post(upload_url, files=files)# upload на сервер vk в альбом группы
-    uploaded_images = [] 
+    response = requests.post(upload_url, files=files)
+    
     if response.ok:
-##        bot.send_message(message.chat.id,"Файл успешно загружен.")
-        for url in response.json()['photo']:
-            uploaded_images.append({'src': url})
-
+        save_wall_photo = api_vk.photos.saveWallPhoto(
+            group_id=group_id_for_upload,
+            v=5.154,
+            photo=response.json()['photo'],
+            server=response.json()['server'],
+            hash=response.json()['hash']
+        )
+        savedphoto = 'photo' + str(save_wall_photo[0]['owner_id']) + '_' + str(save_wall_photo[0]['id'])
+        return savedphoto
     else:
-       bot.send_message(message.chat.id,f"Ошибка при загрузке: {response.status_code} {response.reason}")
-
-    save_wall_photo = api_vk.photos.saveWallPhoto(group_id=336407119,v=5.154,photo=response.json()['photo'],server=response.json()['server'],hash=response.json()['hash']) #сохраняет фотографии на стене после их успешной загрузки на сервер
-    savedphoto = 'photo' + str(save_wall_photo[0]['owner_id']) + '_' + str(save_wall_photo[0]['id']) # сборка данных в переменную для attachments при размещении поста.
-    return savedphoto
+        bot.send_message(message.chat.id, f"Ошибка при загрузке: {response.status_code}")
+        return None
 
 
-@bot.message_handler(commands=['start'])
 @bot.message_handler(commands=['start'])
 def start_command(message):
     keyboard = mode_keyboard()
@@ -378,6 +412,16 @@ def get_end_date(message):
         
     end_date = message.text
     chat_id = message.chat.id
+     # Отправляем уведомление о начале процесса
+    bot.send_message(
+        chat_id, 
+        "⏳ **Начинаю удаление постов за период...**\n"
+        f"📆 Период: {start_date} - {end_date}\n\n"
+        "🔄 Процесс пошел, это может занять несколько минут...\n"
+        "✅ Дождитесь отчета о результатах.",
+        parse_mode='Markdown'
+
+        )
     
     try:
         result = delete_posts_by_period(params, start_date, end_date, max_posts=1000, chat_id=chat_id)
@@ -416,7 +460,7 @@ def callback_mode(call):
     if call.data == 'mode_group':
         user_choice[chat_id] = {
             'mode': 'group',
-            'owner_id': -84524382,
+            'owner_id': id,  # берем из переменной id (уже с минусом)
             'token': token
         }
         bot.edit_message_text(
@@ -425,7 +469,6 @@ def callback_mode(call):
             call.message.message_id,
             parse_mode='Markdown'
         )
-        # Отправляем главное меню
         bot.send_message(
             chat_id,
             "📋 **Главное меню**\nВыберите действие:",
@@ -434,9 +477,11 @@ def callback_mode(call):
         )
         
     elif call.data == 'mode_personal':
+        # Берем личный ID из переменных окружения
+        personal_id = int(os.getenv('VK_USER_ID', '336407119'))
         user_choice[chat_id] = {
             'mode': 'personal',
-            'owner_id': 336407119,
+            'owner_id': personal_id,
             'token': token
         }
         bot.edit_message_text(
@@ -445,14 +490,13 @@ def callback_mode(call):
             call.message.message_id,
             parse_mode='Markdown'
         )
-        # Отправляем главное меню
         bot.send_message(
             chat_id,
             "📋 **Главное меню**\nВыберите действие:",
             reply_markup=main_menu_keyboard(),
             parse_mode='Markdown'
         )
-
+        
 @bot.message_handler(func=lambda message: True)
 def handle_buttons(message):
     chat_id = message.chat.id
@@ -508,6 +552,7 @@ def handle_buttons(message):
         keyboard = mode_keyboard()
         bot.send_message(chat_id, "Выберите режим работы:", reply_markup=keyboard)
 
+#====================  ПУСК  ==============================================
 
 
 # Создаем Flask приложение
@@ -522,10 +567,12 @@ def webhook():
     """Принимаем обновления от Telegram"""
     update = request.get_json()
     if update:
-        # Преобразуем dict в объект Update
-        from telebot.types import Update
-        update_obj = Update.de_json(update)
-        threading.Thread(target=bot.process_new_updates, args=([update_obj],)).start()
+        # Обрабатываем обновление в отдельном потоке
+        threading.Thread(target=bot.process_new_updates, args=([update],)).start()
+    return 'OK', 200
+
+@app.route('/health')
+def health():
     return 'OK', 200
 
 def setup_webhook():
@@ -553,8 +600,8 @@ if __name__ == '__main__':
                 print("🟡 Перезапуск через 5 секунд...")
                 time.sleep(5)
                 continue
+            
 # ========== КОНЕЦ БЛОКА ДЛЯ RENDER ==========    
-
 
 
 
